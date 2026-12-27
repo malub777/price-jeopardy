@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Price Jeopardy — Multiplayer</title>
+<style>
+:root{--navy:#142c55;--blue:#24528c;--gold:#f5c84c;--bg:#f4f6fa;--card:#fff;--ink:#172033;--muted:#657086}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:960px;margin:auto;padding:18px}.hero{background:var(--navy);color:white;border-radius:18px;padding:22px;text-align:center}
+.hero h1{margin:0;color:var(--gold);font-size:clamp(30px,6vw,48px)}.hero p{margin:5px 0 0;font-size:12px;letter-spacing:1.5px}
+.panel{background:var(--card);border-radius:16px;padding:18px;margin:14px 0;box-shadow:0 2px 12px #142c5510}
+h2{font-size:18px;margin:0 0 12px}.muted{color:var(--muted);font-size:13px}
+input,button{font:inherit;border-radius:10px;padding:12px;border:1px solid #ccd3df}
+input{width:100%;margin:5px 0 12px}button{background:var(--blue);color:white;border:0;font-weight:700;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}.secondary{background:#e9edf4;color:var(--ink)}.danger{background:#a73535}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.row>*{flex:1}
+.hidden{display:none!important}.code{font-size:26px;font-weight:800;letter-spacing:4px;color:var(--blue)}
+.board{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.cat,.tile{border-radius:8px;text-align:center;padding:10px 4px;min-height:64px;display:flex;align-items:center;justify-content:center}
+.cat{background:var(--navy);color:white;font-size:11px;font-weight:800}.tile{background:var(--blue);color:var(--gold);font-size:22px;font-weight:800;cursor:pointer}.tile.used{background:#dfe4ec;color:#8992a2;cursor:default}
+.player{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid #edf0f4}
+.big{font-size:28px;font-weight:800}.guesslist{display:grid;gap:8px}.guessrow{background:#f2f5fa;border-radius:9px;padding:10px;display:flex;justify-content:space-between;gap:10px}
+#qr{width:180px;height:180px;object-fit:contain;border:8px solid white;border-radius:10px}
+@media(max-width:560px){main{padding:10px}.cat{font-size:9px;padding:5px 2px}.tile{font-size:18px;min-height:52px}.panel{padding:14px}}
+</style>
+</head>
+<body><main>
+<header class="hero"><h1>PRICE JEOPARDY!</h1><p>HOW WELL DO YOU KNOW WHAT THINGS COST?</p></header>
+
+<section id="setup" class="panel">
+<h2>Start or join a game</h2>
+<p class="muted">The host starts a room. Everyone else joins with the room code or QR code.</p>
+<div class="row">
+<div><h3>Host a new game</h3><input id="hostName" placeholder="Your name" maxlength="24"><button id="createBtn">Create game</button></div>
+<div><h3>Join a game</h3><input id="joinName" placeholder="Your name" maxlength="24"><input id="roomInput" placeholder="6-digit room code" maxlength="6" inputmode="numeric"><button id="joinBtn">Join game</button></div>
+</div>
+<p id="setupMsg" class="muted"></p>
+</section>
+
+<section id="game" class="hidden">
+<div class="panel row">
+<div><div class="muted">ROOM CODE</div><div id="roomCode" class="code"></div><div class="muted">Share this code or QR with players.</div></div>
+<div style="text-align:center"><img id="qr" alt="QR code to join this game"><div class="muted">Scan to join</div></div>
+</div>
+<div class="panel"><div class="row"><h2>Players</h2><span id="status" class="muted"></span></div><div id="players"></div></div>
+<div class="panel">
+<h2>Game board</h2><div id="board" class="board"></div>
+</div>
+<div id="cluePanel" class="panel hidden">
+<div class="muted" id="clueCategory"></div><div class="big" id="clueText"></div>
+<div class="muted" id="cluePoints"></div>
+<div id="guessArea" class="hidden"><label for="guessInput">Your price guess ($)</label><input id="guessInput" type="number" min="0" step=".01" placeholder="Enter your guess"><button id="submitGuess">Submit guess</button><p id="guessStatus" class="muted"></p></div>
+<div id="hostReveal" class="hidden"><button id="revealBtn">Reveal actual price</button><div id="answerArea" class="hidden"><div class="big" id="actualPrice"></div><div id="guessResults" class="guesslist"></div><button id="nextBtn" class="secondary">Back to board</button></div></div>
+</div>
+<div class="panel"><h2>Leaderboard</h2><div id="leaderboard"></div></div>
+<div class="panel row"><button id="copyLink" class="secondary">Copy join link</button><button id="leaveBtn" class="danger">Leave game</button></div>
+</section>
+</main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getDatabase, ref, set, get, update, onValue, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+// 1. Replace these values with your Firebase project's web app config.
+const firebaseConfig = {
+  apiKey: "PASTE_API_KEY",
+  authDomain: "PASTE_PROJECT.firebaseapp.com",
+  databaseURL: "https://PASTE_PROJECT-default-rtdb.firebaseio.com",
+  projectId: "PASTE_PROJECT",
+  appId: "PASTE_APP_ID"
+};
+
+const categories = [
+ {name:"HOUSEHOLD",items:[["Dyson V15 Detect cordless vacuum",749],["KitchenAid stand mixer",449],["Le Creuset 12-piece cookware set",850],["Tempur-Pedic queen mattress",2199]]},
+ {name:"SPORTS & FITNESS",items:[["Nike Air Force 1 sneakers",115],["Peloton Bike",1445],["Wilson Pro Staff tennis racket",279],["Callaway golf club set",1399]]},
+ {name:"TECH",items:[["Apple AirPods Pro",249],["13-inch MacBook Air",1099],["65-inch Samsung 4K TV",699],["iPhone 17 Pro",1099]]},
+ {name:"FOOD & DRINK",items:[["750ml bottle of Grey Goose vodka",30],["Dozen eggs",5],["1-pound bag of specialty coffee beans",22],["Bottle of Dom Pérignon champagne",250]]},
+ {name:"LIFESTYLE & FUN",items:[["Dyson Airwrap",599],["Louis Vuitton Neverfull MM bag",2030],["Ray-Ban Wayfarer sunglasses",183],["One night at a Four Seasons hotel",650]]}
+];
+const values=[100,200,300,400];
+const $=id=>document.getElementById(id);
+let db, roomId=null, myId=null, myName="", isHost=false, roomData=null, unsubscribe=null, selected=null;
+const app=initializeApp(firebaseConfig); db=getDatabase(app);
+const rooms=ref(db,"rooms");
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const roomRef=()=>ref(db,`rooms/${roomId}`);
+const playerRef=()=>ref(db,`rooms/${roomId}/players/${myId}`);
+const roomUrl=()=>`${location.origin}${location.pathname}?room=${roomId}`;
+function code(){return String(Math.floor(100000+Math.random()*900000))}
+function showGame(){ $("setup").classList.add("hidden");$("game").classList.remove("hidden");$("roomCode").textContent=roomId;$("qr").src=`https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(roomUrl())}`; }
+function makeBoard(){
+ const b=$("board");b.innerHTML="";
+ categories.forEach((cat,c)=>{const el=document.createElement("div");el.className="cat";el.textContent=cat.name;b.append(el)});
+ values.forEach((v,r)=>categories.forEach((cat,c)=>{
+  const idx=c*4+r, used=!!roomData?.used?.[idx], el=document.createElement("button");
+  el.className="tile"+(used?" used":"");el.textContent=used?"✓":v;el.disabled=used||!isHost||!!roomData?.current;
+  el.onclick=()=>selectClue(idx);b.append(el);
+ }));
+}
+async function selectClue(idx){selected=idx;await update(roomRef(),{current:{idx,revealed:false,guesses:{}}});}
+function render(){
+ if(!roomData)return;
+ $("status").textContent=roomData.current?"Clue in play":"Waiting for host to choose a clue";
+ const ps=Object.entries(roomData.players||{}).sort((a,b)=>(b[1].score||0)-(a[1].score||0));
+ $("players").innerHTML=ps.map(([id,p])=>`<div class="player"><span>${esc(p.name)} ${id===roomData.hostId?"(host)":""}</span><b>${p.score||0} pts</b></div>`).join("");
+ $("leaderboard").innerHTML=ps.map(([id,p],i)=>`<div class="player"><span>${i+1}. ${esc(p.name)}</span><b>${p.score||0}</b></div>`).join("");
+ makeBoard();
+ const cur=roomData.current;
+ if(!cur){$("cluePanel").classList.add("hidden");return}
+ $("cluePanel").classList.remove("hidden");
+ const c=Math.floor(cur.idx/4),r=cur.idx%4,item=categories[c].items[r];
+ $("clueCategory").textContent=categories[c].name;
+ $("clueText").textContent=item[0];$("cluePoints").textContent=values[r]+" POINTS";
+ $("guessArea").classList.toggle("hidden",isHost||cur.revealed);
+ $("hostReveal").classList.toggle("hidden",!isHost);
+ $("revealBtn").classList.toggle("hidden",!!cur.revealed);
+ $("answerArea").classList.toggle("hidden",!cur.revealed);
+ if(cur.revealed){
+  $("actualPrice").textContent="Actual price: $"+item[1].toLocaleString("en-US");
+  const guesses=Object.entries(cur.guesses||{}).map(([id,g])=>({id,...g})).sort((a,b)=>a.amount-b.amount);
+  $("guessResults").innerHTML=guesses.map(g=>`<div class="guessrow"><span>${esc(g.name)}: $${g.amount.toLocaleString("en-US")}</span><b>${g.winner?"+"+values[r]+" pts":""}</b></div>`).join("")||'<p class="muted">No guesses submitted.</p>';
+ }
+}
+async function attach(id,name,host){
+ roomId=id;myId=crypto.randomUUID();myName=name;isHost=host;showGame();
+ const snap=await get(roomRef());roomData=snap.val();
+ if(!roomData)throw new Error("That room was not found.");
+ await set(playerRef(),{name,score:0});
+ if(unsubscribe)unsubscribe();
+ unsubscribe=onValue(roomRef(),s=>{roomData=s.val();if(roomData)render()});
+}
+$("createBtn").onclick=async()=>{
+ try{const name=$("hostName").value.trim()||"Host";let id=code();while((await get(ref(db,`rooms/${id}`))).exists())id=code();
+ await set(ref(db,`rooms/${id}`),{hostId:"pending",players:{},used:{},current:null,createdAt:Date.now()});
+ roomId=id;myId=crypto.randomUUID();myName=name;isHost=true;
+ await update(roomRef(),{hostId:myId});await set(playerRef(),{name,score:0});showGame();
+ unsubscribe=onValue(roomRef(),s=>{roomData=s.val();if(roomData)render()});
+ }catch(e){$("setupMsg").textContent=e.message}
+};
+$("joinBtn").onclick=async()=>{
+ try{const id=$("roomInput").value.trim();if(!/^\d{6}$/.test(id))throw new Error("Enter the 6-digit room code.");
+ const snap=await get(ref(db,`rooms/${id}`));if(!snap.exists())throw new Error("Room not found. Check the code.");
+ await attach(id,$("joinName").value.trim()||"Player",false);
+ }catch(e){$("setupMsg").textContent=e.message}
+};
+$("submitGuess").onclick=async()=>{
+ const amount=Number($("guessInput").value);if(!Number.isFinite(amount)||amount<0)return;
+ await set(ref(db,`rooms/${roomId}/current/guesses/${myId}`),{name:myName,amount});
+ $("guessStatus").textContent="Guess submitted! Wait for the reveal.";
+ $("submitGuess").disabled=true;
+};
+$("revealBtn").onclick=async()=>{
+ const cur=roomData.current;if(!cur)return;
+ const item=categories[Math.floor(cur.idx/4)].items[cur.idx%4], guesses=cur.guesses||{};
+ const eligible=Object.entries(guesses).filter(([,g])=>g.amount<=item[1]);
+ let winnerIds=[];
+ if(eligible.length){const best=Math.max(...eligible.map(([,g])=>g.amount));winnerIds=eligible.filter(([,g])=>g.amount===best).map(([id])=>id)}
+ const updates={};winnerIds.forEach(id=>updates[`players/${id}/score`]=(roomData.players[id].score||0)+values[cur.idx%4]);
+ await update(roomRef(),updates);
+ await update(ref(db,`rooms/${roomId}/current`),{revealed:true,winners:winnerIds});
+};
+$("nextBtn").onclick=async()=>{const idx=roomData.current.idx;await update(roomRef(),{[`used/${idx}`]:true,current:null});$("guessStatus").textContent="";$("submitGuess").disabled=false;};
+$("copyLink").onclick=async()=>{await navigator.clipboard.writeText(roomUrl());$("copyLink").textContent="Link copied!";};
+$("leaveBtn").onclick=()=>{if(unsubscribe)unsubscribe();location.href=location.pathname};
+const params=new URLSearchParams(location.search), invite=params.get("room");
+if(invite){$("roomInput").value=invite;$("joinName").focus()}
+</script>
+</body></html>
